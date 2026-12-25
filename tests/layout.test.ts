@@ -392,3 +392,39 @@ test("overlap messages and labels use rendered text without Patchouli commands",
   assert.equal(text?.plain, "entity$ → vector$ Reads the colors of a pigment");
   assert.equal(text?.content, "$(n)entity$ → $(n)vector$ Reads the colors of a pigment");
 });
+
+test("template capital and fcapital transforms match Patchouli semantics", () => {
+  const book = templateBook({
+    components: [
+      { type: "header", x: 58, y: 0, text: "#word->capital#" },
+      { type: "text", x: 0, y: 20, max_width: 116, text: "#word->fcapital#" },
+    ],
+  });
+  const entry = makeEntry(book, "caps", { pages: [{ type: "demo:widgets", word: "hello world" }] });
+  const result = layoutOn(book, entry, 0);
+  const header = result.elements.find((element) => element.kind === "header")!;
+  const body = result.elements.find((element) => element.kind === "text")!;
+  assert.equal(header.label, "Hello World");
+  assert.equal(body.plain, "Hello world");
+});
+
+test("template include renders sub-template components with offsets and as-prefixed variables", () => {
+  const book = makeBook({
+    templates: {
+      "demo:child": {
+        components: [{ type: "text", x: 4, y: 10, max_width: 100, text: "#label#" }],
+      },
+      "demo:parent": {
+        components: [{ type: "include", template: "demo:child", as: "sub", x: 6, y: 20 }],
+      },
+    },
+  });
+  const entry = makeEntry(book, "inc", {
+    pages: [{ type: "demo:parent", "sub.label": "Included text" }],
+  });
+  const result = layoutOn(book, entry, 0);
+  const text = result.elements.find((element) => element.kind === "text")!;
+  assert.equal(text.plain, "Included text");
+  assert.equal(text.words![0]!.x, 10);
+  assert.equal(text.words![0]!.y, 30);
+});

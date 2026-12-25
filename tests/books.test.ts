@@ -271,3 +271,86 @@ test("an explicit book.json without i18n keeps Patchouli's literal-text default"
   const text = report.books[0]!.entries[0]!.pages[0]!.elements.find((element) => element.kind === "text")!;
   assert.equal(text.plain, "demo.entry.one");
 });
+
+test("language files merge keys from lower to higher priority layers", () => {
+  const low = memoryLayer("low", 0, {
+    [`${BOOK_PREFIX}/book.json`]: { name: "demo.book", i18n: true },
+    "assets/demo/lang/en_us.json": {
+      "demo.book": "Base Guide",
+      "demo.entry.one": "Base Title",
+      "demo.entry.one.text": "Base Body",
+    },
+    [`${BOOK_PREFIX}/en_us/entries/one.json`]: {
+      name: "demo.entry.one",
+      pages: ["demo.entry.one.text"],
+    },
+  });
+  const high = memoryLayer("high", 1, {
+    "assets/demo/lang/en_us.json": {
+      "demo.entry.one.text": "Overridden Body",
+    },
+  });
+  const report = inspectLayers([low, high], { locales: ["en_us"], embedTextures: false });
+  const book = report.books[0]!;
+  assert.equal(book.name, "Base Guide");
+  assert.equal(book.entries[0]!.name, "Base Title");
+  const text = book.entries[0]!.pages[0]!.elements.find((element) => element.kind === "text")!;
+  assert.equal(text.plain, "Overridden Body");
+  assert.equal(book.issues.some((issue) => issue.code === "missing-translation"), false);
+});
+
+test("malformed book.json reports an invalid-json error without crashing inspection", () => {
+  const broken = memoryLayer("broken", 0, {
+    [`${BOOK_PREFIX}/book.json`]: "{ not valid json",
+    [`${BOOK_PREFIX}/en_us/entries/one.json`]: { name: "One", pages: ["Hello."] },
+  });
+  const report = inspectLayers([broken], { locales: ["en_us"], embedTextures: false });
+  assert.equal(report.books.length, 1);
+  assert.equal(report.books[0]!.entries.length, 1);
+  const issue = report.books[0]!.issues.find((candidate) => candidate.code === "invalid-json");
+  assert.ok(issue);
+  assert.equal(issue.severity, "error");
+  assert.match(issue.source, /book\.json$/);
+});
+
+test("image page textures are embedded without double-prefixing canonical asset paths", () => {
+  const layer = memoryLayer("tex", 0, {
+    [`${BOOK_PREFIX}/book.json`]: { name: "Demo", i18n: false },
+    "assets/demo/textures/gui/diagram.png": "fake-png-bytes",
+    [`${BOOK_PREFIX}/en_us/entries/img.json`]: {
+      name: "Diagram",
+      pages: [{ type: "patchouli:image", images: ["demo:textures/gui/diagram.png"], text: "Caption." }],
+    },
+  });
+  const report = inspectLayers([layer], { locales: ["en_us"], embedTextures: true });
+  assert.ok(report.textures["assets/demo/textures/gui/diagram.png"]?.startsWith("data:image/png;base64,"));
+});
+
+test("nested implicit book paths are discovered cleanly", () => {
+  const nested = memoryLayer("nested", 0, {
+    "assets/solo/patchouli_books/sub/notebook/en_us/entries/hello.json": {
+      name: "Hello",
+      pages: ["Nested text."],
+    },
+  });
+  const report = inspectLayers([nested], { embedTextures: false });
+  assert.equal(report.books.length, 1);
+  assert.equal(report.books[0]!.id, "solo:sub/notebook");
+  assert.equal(report.books[0]!.entries.length, 1);
+});
+
+test("positional format specifiers and escaped percent signs resolve accurately", () => {
+  const layer = memoryLayer("fmt", 0, {
+    [`${BOOK_PREFIX}/book.json`]: { name: "Demo", i18n: true },
+    "assets/demo/lang/en_us.json": {
+      "demo.fmt": "%2$s before %1$s (100%%)",
+    },
+    [`${BOOK_PREFIX}/en_us/entries/fmt.json`]: {
+      name: "Fmt",
+      pages: [{ type: "patchouli:text", text: { translate: "demo.fmt", with: ["First", "Second"] } }],
+    },
+  });
+  const report = inspectLayers([layer], { locales: ["en_us"], embedTextures: false });
+  const text = report.books[0]!.entries[0]!.pages[0]!.elements.find((element) => element.kind === "text")!;
+  assert.equal(text.plain, "Second before First (100%)");
+});
