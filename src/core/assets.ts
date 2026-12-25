@@ -50,6 +50,10 @@ export class AssetStore {
 }
 
 export function resourceLocationToAssetPath(resource: string, fallbackNamespace = "minecraft"): string {
-  const [namespace, path] = resource.includes(":") ? resource.split(":", 2) : [fallbackNamespace, resource];
+  const normalized = normalizeAssetPath(resource);
+  if (normalized.startsWith("assets/") || normalized.startsWith("data/")) {
+    return normalized;
+  }
+  const [namespace, path] = normalized.includes(":") ? normalized.split(":", 2) : [fallbackNamespace, normalized];
   return `assets/${namespace}/${path}`;
 }

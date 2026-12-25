@@ -1,5 +1,5 @@
 import { AssetStore, normalizeAssetPath, resourceLocationToAssetPath } from "./assets";
-import { loadBooks, type LoadedBook } from "./books";
+import { loadBooks, resolveMessageValue, type LoadedBook } from "./books";
 import { layoutPage } from "./layout";
 import type {
   BookReport,
@@ -13,6 +13,7 @@ import type {
   Severity,
   SourceLayer,
 } from "./types";
+import { TOOL_VERSION } from "./version";
 
 export const DEFAULT_SETTINGS: LintSettings = {
   minScale: 0.85,
@@ -29,7 +30,7 @@ export const DEFAULT_SCAN_OPTIONS: ScanOptions = {
   strictTranslations: false,
   includeInfo: true,
   embedTextures: true,
-  toolVersion: "0.1.0",
+  toolVersion: TOOL_VERSION,
 };
 
 function bytesToBase64(bytes: Uint8Array): string {
@@ -44,9 +45,10 @@ function bytesToBase64(bytes: Uint8Array): string {
 function issueForProblem(
   book: LoadedBook,
   problem: LoadedBook["problems"][number],
+  index: number,
 ): Issue {
   return {
-    id: `${book.config.id}:${book.locale}:${problem.entryId}:${problem.code}`,
+    id: `${book.config.id}:${book.locale}:${problem.entryId}:${problem.code}:${index}`,
     code: problem.code,
     category: "structure",
     severity: problem.code === "invalid-json" ? "error" : "warning",
@@ -76,7 +78,7 @@ function inspectBook(
   book: LoadedBook,
   settings: LintSettings,
 ): { report: BookReport; textures: string[] } {
-  const issues: Issue[] = book.problems.map((problem) => issueForProblem(book, problem));
+  const issues: Issue[] = book.problems.map((problem, index) => issueForProblem(book, problem, index));
   const entries: EntryReport[] = [];
   const resources = new Set<string>([
     book.config.bookTexture,
@@ -146,11 +148,7 @@ function severityRank(severity: Severity): number {
 }
 
 function resolveEntryName(book: LoadedBook, entry: LoadedBook["entries"][number]): string {
-  const raw = entry.json.name;
-  if (typeof raw === "string") {
-    return book.config.i18n && Object.hasOwn(book.lang, raw) ? book.lang[raw]! : raw;
-  }
-  return entry.id;
+  return resolveMessageValue(entry.json.name ?? entry.id, book.lang, book.config.i18n, () => undefined);
 }
 
 function collectTextureData(
