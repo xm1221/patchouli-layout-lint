@@ -66,6 +66,7 @@ export function expandMacros(input: string, macros: Record<string, string>): str
   for (let iteration = 0; iteration < 10; iteration += 1) {
     let next = text;
     for (const [from, to] of Object.entries(macros)) {
+      if (!from) continue;
       next = next.split(from).join(to);
     }
     if (next === text) break;
@@ -149,7 +150,7 @@ function applyHexColor(state: ParserState, value: string): boolean {
   return true;
 }
 
-function processCommand(state: ParserState, command: string): string {
+function processCommand(state: ParserState, command: string, linkColor: string): string {
   if (command.length === 1 && /^[0-9a-f]$/i.test(command)) {
     state.style.color = COLOR_CODES[command.toLowerCase()] ?? state.style.color;
     return "";
@@ -202,31 +203,34 @@ function processCommand(state: ParserState, command: string): string {
     return "";
   }
   if (command === "/l") {
-    if (state.stack.length > 1) state.style = { ...state.stack.pop()! };
+    if (state.stack.length > 1) state.style = cloneStyle(state.stack.pop()!);
     return "";
   }
   if (command === "/t") return "";
   if (command.startsWith("l:")) {
-    const next = { ...state.style, color: "#0000ee" };
-    state.stack.push(next);
-    state.style = cloneStyle(next);
+    state.stack.push(cloneStyle(state.style));
+    state.style = { ...state.style, color: linkColor };
     return "";
   }
   if (command.startsWith("tooltip:") || command.startsWith("t:")) return "";
   if (command.startsWith("c:") || command.startsWith("command:")) {
-    const next = { ...state.style, color: "#0000ee" };
-    state.stack.push(next);
-    state.style = cloneStyle(next);
+    state.stack.push(cloneStyle(state.style));
+    state.style = { ...state.style, color: linkColor };
     return "";
   }
   if (command === "/c") {
-    if (state.stack.length > 1) state.style = { ...state.stack.pop()! };
+    if (state.stack.length > 1) state.style = cloneStyle(state.stack.pop()!);
     return "";
   }
   return `$(${command})`;
 }
 
-export function parseBookText(text: string, baseColor: string, macros: Record<string, string>): Span[] {
+export function parseBookText(
+  text: string,
+  baseColor: string,
+  macros: Record<string, string>,
+  linkColor = "#0000ee",
+): Span[] {
   const expanded = expandMacros(text, macros);
   const spans: Span[] = [];
   const base = baseStyle(baseColor);
@@ -242,7 +246,7 @@ export function parseBookText(text: string, baseColor: string, macros: Record<st
   COMMAND_PATTERN.lastIndex = 0;
   for (let match = COMMAND_PATTERN.exec(expanded); match; match = COMMAND_PATTERN.exec(expanded)) {
     pushText(spans, state, expanded.slice(cursor, match.index));
-    const output = processCommand(state, match[1] ?? "");
+    const output = processCommand(state, match[1] ?? "", linkColor);
     if (output) pushText(spans, state, output);
     cursor = match.index + match[0].length;
   }
@@ -306,7 +310,9 @@ interface PendingTail {
 
 function createTail(span: Span, paragraphStart: number, start: number): PendingTail {
   const substring = span.text.slice(start);
-  const width = measureText(substring, span.bold) + span.spacingLeft + span.spacingRight;
+  const left = start === 0 ? span.spacingLeft : 0;
+  const right = start < span.text.length || (span.text.length === 0 && start === 0) ? span.spacingRight : 0;
+  const width = measureText(substring, span.bold) + left + right;
   return {
     span,
     paragraphStart,
@@ -339,19 +345,23 @@ function runLayoutPass(
     let x = options.x;
     for (const tail of pending) {
       const text = tail.span.text.slice(tail.start);
+      const left = tail.start === 0 ? tail.span.spacingLeft : 0;
+      const right = tail.start < tail.span.text.length || (tail.span.text.length === 0 && tail.start === 0)
+        ? tail.span.spacingRight
+        : 0;
       if (text) {
-        const prefixWidth = measureText(text, tail.span.bold) + tail.span.spacingLeft + tail.span.spacingRight;
+        const glyphWidth = measureText(text, tail.span.bold);
         words.push({
           text,
-          x: x + tail.span.spacingLeft,
+          x: x + left,
           y,
-          width: prefixWidth,
+          width: glyphWidth,
           height: BASE_FONT_HEIGHT,
           style: tail.span.style,
         });
-        x += prefixWidth;
-      } else if (tail.span.spacingLeft + tail.span.spacingRight > 0) {
-        x += tail.span.spacingLeft + tail.span.spacingRight;
+        x += left + glyphWidth + right;
+      } else if (left + right > 0) {
+        x += left + right;
       }
     }
     pending = [];
@@ -361,42 +371,55 @@ function runLayoutPass(
     let x = options.x;
     let offset = lineStart;
     let index = 0;
+    let removeCurrent = false;
     for (; index < pending.length; index += 1) {
       const tail = pending[index]!;
+      const left = tail.start === 0 ? tail.span.spacingLeft : 0;
       if (offset + tail.length < textOffset) {
         const text = tail.span.text.slice(tail.start);
+        const right = tail.start < tail.span.text.length || (tail.span.text.length === 0 && tail.start === 0)
+          ? tail.span.spacingRight
+          : 0;
         if (text) {
+          const glyphWidth = measureText(text, tail.span.bold);
           words.push({
             text,
-            x: x + tail.span.spacingLeft,
+            x: x + left,
             y,
-            width: tail.width,
+            width: glyphWidth,
             height: BASE_FONT_HEIGHT,
             style: tail.span.style,
           });
-          x += tail.width;
+          x += left + glyphWidth + right;
+        } else if (left + right > 0) {
+          x += left + right;
         }
         offset += tail.length;
       } else {
         const take = Math.max(0, Math.min(tail.length, textOffset - offset));
         const text = tail.span.text.slice(tail.start, tail.start + take);
         if (text) {
-          const prefixWidth =
-            measureText(text, tail.span.bold) + tail.span.spacingLeft + tail.span.spacingRight;
+          const glyphWidth = measureText(text, tail.span.bold);
           words.push({
             text,
-            x: x + tail.span.spacingLeft,
+            x: x + left,
             y,
-            width: prefixWidth,
+            width: glyphWidth,
             height: BASE_FONT_HEIGHT,
             style: tail.span.style,
           });
         }
-        pending[index] = createTail(tail.span, tail.paragraphStart, tail.start + take);
+        const nextStart = tail.start + take;
+        if (nextStart >= tail.span.text.length) {
+          removeCurrent = true;
+        } else {
+          pending[index] = createTail(tail.span, tail.paragraphStart, nextStart);
+        }
         break;
       }
     }
-    for (let remove = index - 1; remove >= 0; remove -= 1) {
+    const lastRemove = Math.min(pending.length - 1, removeCurrent ? index : index - 1);
+    for (let remove = lastRemove; remove >= 0; remove -= 1) {
       pending.splice(remove, 1);
     }
     lineStart = textOffset;
@@ -416,6 +439,7 @@ function runLayoutPass(
       width += pending[index]!.width;
       offset += pending[index]!.length;
     }
+    if (last.start === 0) width += last.span.spacingLeft;
 
     const chars: Array<{ char: string; start: number; end: number }> = [];
     let local = last.start;
@@ -429,13 +453,14 @@ function runLayoutPass(
       if (width > options.width) {
         smallestOverstep = Math.min(smallestOverstep, width);
         const overflowOffset = lineStart + offset + (item.start - last.start);
+        const charLen = item.end - item.start;
         let breakOffset: number;
         if (isWhitespace(item.char)) {
-          breakOffset = overflowOffset + 1;
+          breakOffset = overflowOffset + charLen;
         } else {
-          breakOffset = precedingBreak(breaks, overflowOffset + 1);
+          breakOffset = precedingBreak(breaks, overflowOffset + charLen);
           if (breakOffset <= lineStart) {
-            breakOffset = Math.max(lineStart + 1, overflowOffset);
+            breakOffset = overflowOffset > lineStart ? overflowOffset : lineStart + charLen;
             forcedBreaks += 1;
           }
         }
@@ -518,12 +543,13 @@ export interface BookTextLayoutOptions {
   width: number;
   lineHeight: number;
   baseColor: string;
+  linkColor?: string;
   macros: Record<string, string>;
   mode: OverflowMode;
 }
 
 export function layoutBookText(input: string, options: BookTextLayoutOptions): BookTextLayout {
-  const spans = parseBookText(input, options.baseColor, options.macros);
+  const spans = parseBookText(input, options.baseColor, options.macros, options.linkColor);
   // Human-readable rendering of the parsed spans: formatting commands are gone
   // and hard breaks collapse to single spaces, so it is safe for titles,
   // excerpts and issue messages.
@@ -575,7 +601,6 @@ export function layoutBookText(input: string, options: BookTextLayoutOptions): B
     truncatedLines = beforeLines - new Set(rawWords.map((word) => word.y)).size;
   }
 
-  const first = rawWords[0];
   // Patchouli's line breaker intentionally keeps trailing whitespace in a word's
   // advance width (a line may be a few pixels wider than pageWidth because of it).
   // Whitespace draws no glyphs, so it must not count as visible ink for bounds,
@@ -588,8 +613,8 @@ export function layoutBookText(input: string, options: BookTextLayoutOptions): B
         : measureText(word.text.trimEnd(), word.style.bold);
       return {
         text: word.text,
-        x: first ? first.x + (word.x - first.x) * scale : word.x,
-        y: first ? first.y + (word.y - first.y) * scale : word.y,
+        x: options.x + (word.x - options.x) * scale,
+        y: options.y + (word.y - options.y) * scale,
         width: visibleAdvance * scale,
         height: BASE_FONT_HEIGHT * scale,
         scale,
@@ -614,12 +639,9 @@ export function layoutBookText(input: string, options: BookTextLayoutOptions): B
   }
 
   const lineKeys = new Set(words.map((word) => Math.round(word.y * 1000) / 1000));
-  const firstLineY = words.length > 0 ? Math.min(...words.map((word) => word.y)) : options.y;
-  const lastLineY = words.length > 0 ? Math.max(...words.map((word) => word.y)) : options.y;
   const usedHeight =
     rawWords.length > 0
-      ? (Math.max(...rawWords.map((word) => word.y)) + options.lineHeight - Math.min(...rawWords.map((word) => word.y))) *
-        scale
+      ? (Math.max(...rawWords.map((word) => word.y)) + options.lineHeight - options.y) * scale
       : 0;
 
   return {
