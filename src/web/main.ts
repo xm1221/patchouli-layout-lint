@@ -253,7 +253,10 @@ function buildIssueIndex(report: LintReport): IssueLocation[] {
   report.books.forEach((book, bookIndex) => {
     for (const issue of book.issues) {
       const entryIndex = book.entries.findIndex((entry) => entry.id === issue.entryId);
-      if (entryIndex === -1) continue;
+      if (entryIndex === -1) {
+        index.push({ issue, bookIndex, entryIndex: -1, pageIndex: -1 });
+        continue;
+      }
       const entry = book.entries[entryIndex]!;
       let pageIndex = entry.pages.findIndex((page) => page.index === issue.pageIndex);
       if (pageIndex === -1) pageIndex = 0;
@@ -426,7 +429,7 @@ function renderSummary(): void {
     <div class="stat-card">
       <span class="stat-label">提示</span>
       <span class="stat-value info">${s.bySeverity.info}</span>
-      <span class="stat-sub">${s.issueCount === 0 ? "未发现任何排版问题" : "info 级提示，不影响 ABI 判定"}</span>
+      <span class="stat-sub">${s.issueCount === 0 ? "未发现任何排版问题" : "info 级提示，不影响通过判定"}</span>
     </div>`;
 }
 
@@ -515,10 +518,6 @@ function renderStage(): void {
   const report = state.report;
   const book = currentBook();
   if (!report || !book) return;
-  const entry = currentEntry();
-  if (!entry) return;
-  const page = currentPage();
-  if (!page) return;
 
   bookSelect.innerHTML = report.books
     .map(
@@ -534,13 +533,28 @@ function renderStage(): void {
       return `<option value="${index}"${index === state.current.entryIndex ? " selected" : ""}>${esc(candidate.name)}${issues > 0 ? ` · ${issues} 个问题` : ""}</option>`;
     })
     .join("");
-  entrySelect.value = String(state.current.entryIndex);
+  if (book.entries.length > 0 && state.current.entryIndex >= 0) {
+    entrySelect.value = String(state.current.entryIndex);
+  }
 
+  const entry = currentEntry();
+  const page = currentPage();
   const flat = flatPages(book);
   const position = flatPosition(book);
-  pagerLabel.textContent = `${position + 1} / ${flat.length}`;
+  pagerLabel.textContent = flat.length > 0 && position >= 0 ? `${position + 1} / ${flat.length}` : `– / ${flat.length}`;
   btnPrev.disabled = position <= 0;
   btnNext.disabled = position < 0 || position >= flat.length - 1;
+
+  if (!entry || !page) {
+    entryCategory.hidden = true;
+    entryCategory.textContent = "";
+    entryTitle.textContent = entry?.name ?? book.name;
+    pageDesc.textContent = entry ? "该条目暂无页面" : "该手册暂无可预览条目";
+    sheet.innerHTML = "";
+    applyZoom();
+    renderInspector();
+    return;
+  }
 
   entryCategory.hidden = !entry.category;
   entryCategory.textContent = entry.category ? entry.category.replace(":", " · ") : "";
@@ -573,7 +587,8 @@ const measureContext = document.createElement("canvas").getContext("2d");
 function calibrateScaleX(word: LayoutWord, bold: boolean, italic: boolean): number {
   if (!measureContext || word.scale <= 0) return 1;
   measureContext.font = `${italic ? "italic " : ""}${bold ? "700 " : ""}8px ${FONT_STACK}`;
-  const natural = measureContext.measureText(word.text).width;
+  const measuredText = word.style.underline ? word.text : word.text.trimEnd();
+  const natural = measureContext.measureText(measuredText).width;
   if (natural <= 0) return 1;
   const target = word.width / word.scale;
   return Math.min(3, Math.max(0.3, target / natural));
@@ -604,12 +619,11 @@ function renderWords(element: PageElement, words: LayoutWord[]): string {
     .join("");
 }
 
-function renderTextElement(element: PageElement): string {
-  const related = state.selectedIssueId
-    ? issueIndex.find((item) => item.issue.id === state.selectedIssueId)?.issue.relatedElementIds?.includes(element.id)
-    : false;
+function renderTextElement(element: PageElement, selectedRelated: string[] | undefined): string {
+  const related = selectedRelated?.includes(element.id) ? " is-related" : "";
+  const selected = element.id === state.selectedElementId ? " is-selected" : "";
   const words = element.words ?? [];
-  return `<div class="el el-text el-${esc(element.kind)}${related ? " is-related" : ""}" data-element-id="${esc(element.id)}" style="${rectStyle(element.bounds)}" title="${esc(element.label)}">${renderWords(element, words)}</div>`;
+  return `<div class="el el-text el-${esc(element.kind)}${related}${selected}" data-element-id="${esc(element.id)}" style="${rectStyle(element.bounds)}" title="${esc(element.label)}">${renderWords(element, words)}</div>`;
 }
 
 function patternPoints(signature: string, startDirection: string | undefined): Array<[number, number]> {
@@ -722,7 +736,7 @@ function visualBody(element: PageElement): string {
 
 function renderElement(element: PageElement, selectedRelated: string[] | undefined): string {
   if (element.role === "nonvisual") return "";
-  if (element.role === "text") return renderTextElement(element);
+  if (element.role === "text") return renderTextElement(element, selectedRelated);
   const related = selectedRelated?.includes(element.id) ? " is-related" : "";
   const selected = element.id === state.selectedElementId ? " is-selected" : "";
   const title = element.kind === "item" && element.label ? element.label : element.label || element.kind;
@@ -927,20 +941,24 @@ function pageDetailHtml(book: BookReport, entry: EntryReport, page: PageReport):
 function renderInspector(): void {
   const report = state.report;
   const book = currentBook();
-  const entry = currentEntry();
-  const page = currentPage();
-  if (!report || !book || !entry || !page) {
+  if (!report || !book) {
     inspector.innerHTML = "";
     return;
   }
+  const entry = currentEntry();
+  const page = currentPage();
   if (state.selectedIssueId) {
     const issue =
-      page.issues.find((candidate) => candidate.id === state.selectedIssueId) ??
+      page?.issues.find((candidate) => candidate.id === state.selectedIssueId) ??
       issueIndex.find((location) => location.issue.id === state.selectedIssueId)?.issue;
     if (issue) {
       inspector.innerHTML = issueDetailHtml(issue);
       return;
     }
+  }
+  if (!entry || !page) {
+    inspector.innerHTML = `<div class="insp-head"><span class="insp-kicker">BOOK · ${esc(book.locale)}</span></div><h3 class="insp-title">${esc(book.name)}</h3><p class="insp-note">当前没有可预览的书页；可在左侧问题列表查看结构错误。</p>`;
+    return;
   }
   if (state.selectedElementId) {
     const element = page.elements.find((candidate) => candidate.id === state.selectedElementId);
@@ -985,7 +1003,9 @@ function setLocation(bookIndex: number, entryIndex: number, pageIndex: number): 
 function selectIssue(id: string): void {
   const location = issueIndex.find((item) => item.issue.id === id);
   if (!location) return;
-  state.current = { bookIndex: location.bookIndex, entryIndex: location.entryIndex, pageIndex: location.pageIndex };
+  const entryIndex = location.entryIndex >= 0 ? location.entryIndex : 0;
+  const pageIndex = location.pageIndex >= 0 ? location.pageIndex : 0;
+  state.current = { bookIndex: location.bookIndex, entryIndex, pageIndex };
   state.selectedIssueId = id;
   state.selectedElementId = null;
   renderAll();
@@ -1091,7 +1111,11 @@ async function runScan(): Promise<void> {
     state.selectedElementId = null;
     const first = issueIndex.find((location) => location.issue.severity === "error") ?? issueIndex[0];
     if (first) {
-      state.current = { bookIndex: first.bookIndex, entryIndex: first.entryIndex, pageIndex: first.pageIndex };
+      state.current = {
+        bookIndex: first.bookIndex,
+        entryIndex: first.entryIndex >= 0 ? first.entryIndex : 0,
+        pageIndex: first.pageIndex >= 0 ? first.pageIndex : 0,
+      };
       state.selectedIssueId = first.issue.id;
     } else {
       state.current = { bookIndex: 0, entryIndex: 0, pageIndex: 0 };
@@ -1273,4 +1297,3 @@ for (const input of [optLocales, optOverflow, optMinScale, optOverlapTol, optOve
 optMinScaleOut.textContent = `${optMinScale.value}%`;
 updateScanButton();
 renderAll();
-

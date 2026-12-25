@@ -262,6 +262,7 @@ function addBookTextElement(
     width: options.width ?? PAGE_WIDTH,
     lineHeight: options.lineHeight ?? TEXT_LINE_HEIGHT,
     baseColor: options.color ?? ctx.book.config.textColor,
+    linkColor: ctx.book.config.linkColor,
     macros: ctx.book.config.macros,
     mode: options.mode ?? ctx.book.config.overflowMode,
   });
@@ -639,7 +640,7 @@ function applyTransform(value: unknown, transform: string, ctx: PageContext): un
       const words = stringifyValue(value).toLowerCase().split(/\s+/);
       return words
         .map((word, index) =>
-          (transform === "fcapital" || index === 0) && word ? word[0]!.toUpperCase() + word.slice(1) : word,
+          (transform === "capital" || index === 0) && word ? word[0]!.toUpperCase() + word.slice(1) : word,
         )
         .join(" ");
     }
@@ -718,14 +719,67 @@ function normalizePatterns(raw: unknown): PatternInfo {
   };
 }
 
-function renderTemplate(ctx: PageContext, template: Record<string, unknown>): void {
-  const variables: Record<string, unknown> = { ...ctx.page };
+function buildIncludedVariables(
+  outer: Record<string, unknown>,
+  asPrefix: string,
+): Record<string, unknown> {
+  if (!asPrefix) return { ...outer };
+  const merged: Record<string, unknown> = { ...outer };
+  const prefix = `${asPrefix}.`;
+  for (const [key, value] of Object.entries(outer)) {
+    if (key.startsWith(prefix)) {
+      merged[key.slice(prefix.length)] = value;
+    }
+  }
+  const nested = outer[asPrefix];
+  if (nested && typeof nested === "object" && !Array.isArray(nested)) {
+    Object.assign(merged, nested);
+  }
+  return merged;
+}
+
+function renderTemplate(
+  ctx: PageContext,
+  template: Record<string, unknown>,
+  offsetX = 0,
+  offsetY = 0,
+  baseVariables?: Record<string, unknown>,
+  depth = 0,
+): void {
+  if (depth >= 8) return;
+  const variables: Record<string, unknown> = baseVariables ? { ...baseVariables } : { ...ctx.page };
   const runtime: TemplateRuntime = {
     ctx,
     processor: asString(template.processor),
     variables,
     recipeName: (recipeId) => recipeOutputName(ctx, recipeId, (file) => ctx.storeLookup?.(file)),
   };
+
+  const renderInclude = (includeObj: TemplateComponentJson): void => {
+    if (!guardPasses(runtime, includeObj.guard)) return;
+    const targetName = stringifyValue(templateComponentValue(runtime, includeObj.template));
+    if (!targetName) return;
+    const included = resolveTemplateByName(ctx, targetName);
+    if (!included) return;
+    const incX = asComponentNumber(runtime, includeObj.x, 0);
+    const incY = asComponentNumber(runtime, includeObj.y, 0);
+    const asPrefix = stringifyValue(templateComponentValue(runtime, includeObj.as));
+    renderTemplate(
+      ctx,
+      included.json,
+      offsetX + incX,
+      offsetY + incY,
+      buildIncludedVariables(variables, asPrefix),
+      depth + 1,
+    );
+  };
+
+  if (Array.isArray(template.include)) {
+    for (const rawInclude of template.include) {
+      if (!rawInclude || typeof rawInclude !== "object" || Array.isArray(rawInclude)) continue;
+      renderInclude(rawInclude as TemplateComponentJson);
+    }
+  }
 
   const rawComponents = template.components;
   if (!Array.isArray(rawComponents)) return;
@@ -734,13 +788,19 @@ function renderTemplate(ctx: PageContext, template: Record<string, unknown>): vo
     const component = rawComponent as TemplateComponentJson;
     if (!guardPasses(runtime, component.guard)) continue;
     const type = asString(component.type).replace(/^patchouli:/, "");
-    let x = asComponentNumber(runtime, component.x, 0);
-    let y = asComponentNumber(runtime, component.y, 0);
+    if (type === "include") {
+      renderInclude(component);
+      continue;
+    }
+    const rawX = asComponentNumber(runtime, component.x, 0);
+    const rawY = asComponentNumber(runtime, component.y, 0);
+    let x = rawX + offsetX;
+    let y = rawY + offsetY;
     const componentId = ctx.nextId(`component-${type || "unknown"}`);
 
     if (type === "header") {
-      if (x === -1) x = PAGE_WIDTH / 2;
-      if (y === -1) y = 0;
+      if (rawX === -1) x = PAGE_WIDTH / 2 + offsetX;
+      if (rawY === -1) y = offsetY;
       const rawText = templateComponentValue(runtime, component.text);
       const { text } = resolvePageMessage(ctx, rawText, componentId);
       const centered = component.centered !== false;
@@ -756,8 +816,8 @@ function renderTemplate(ctx: PageContext, template: Record<string, unknown>): vo
     }
 
     if (type === "separator") {
-      if (x === -1) x = 0;
-      if (y === -1) y = 12;
+      if (rawX === -1) x = offsetX;
+      if (rawY === -1) y = 12 + offsetY;
       addSeparator(ctx, x, y);
       continue;
     }
@@ -790,8 +850,8 @@ function renderTemplate(ctx: PageContext, template: Record<string, unknown>): vo
     }
 
     if (type === "frame") {
-      if (x === -1) x = PAGE_WIDTH / 2 - 53;
-      if (y === -1) y = 7;
+      if (rawX === -1) x = PAGE_WIDTH / 2 - 53 + offsetX;
+      if (rawY === -1) y = 7 + offsetY;
       addDecoration(ctx, "frame", "background", x, y, 106, 106, "展示框", { id: componentId });
       continue;
     }
@@ -846,6 +906,19 @@ function renderTemplate(ctx: PageContext, template: Record<string, unknown>): vo
       id: componentId,
     });
   }
+}
+
+function resolveTemplateByName(
+  ctx: PageContext,
+  templateName: string,
+): { id: string; json: Record<string, unknown> } | undefined {
+  const candidates = [templateName];
+  if (!templateName.includes(":")) candidates.push(`${ctx.book.config.namespace}:${templateName}`);
+  for (const candidate of candidates) {
+    const raw = ctx.book.templates.get(candidate) ?? ctx.book.templates.get(candidate.replace(/^[^:]+:/, ""));
+    if (raw) return { id: candidate, json: raw as Record<string, unknown> };
+  }
+  return undefined;
 }
 
 function resolveTemplate(ctx: PageContext, pageType: string): { id: string; json: Record<string, unknown> } | undefined {

@@ -9,6 +9,8 @@ import type {
   ScanOptions,
 } from "./types";
 
+const textDecoder = new TextDecoder("utf-8");
+
 export interface LoadedEntry {
   id: string;
   path: string;
@@ -110,6 +112,7 @@ function collectBookDescriptors(store: AssetStore): Array<{
   bookJson: Record<string, unknown>;
   hasExplicitBookJson: boolean;
   bookJsonPath?: string;
+  bookJsonProblem?: LoadProblem;
 }> {
   const descriptors = new Map<
     string,
@@ -120,6 +123,7 @@ function collectBookDescriptors(store: AssetStore): Array<{
       bookJson: Record<string, unknown>;
       hasExplicitBookJson: boolean;
       bookJsonPath?: string;
+      bookJsonProblem?: LoadProblem;
     }
   >();
   for (const path of store.paths()) {
@@ -129,20 +133,32 @@ function collectBookDescriptors(store: AssetStore): Array<{
     const bookPath = match[2]!;
     const id = `${namespace}:${bookPath}`;
     if (!descriptors.has(id) || path.startsWith("data/")) {
-      const parsed = store.json<unknown>(path);
+      let bookJson: Record<string, unknown> = {};
+      let bookJsonProblem: LoadProblem | undefined;
+      try {
+        bookJson = asRecord(store.json<unknown>(path));
+      } catch (error) {
+        bookJsonProblem = {
+          code: "invalid-json",
+          entryId: `${namespace}:book.json`,
+          source: path,
+          message: `book.json 解析失败：${(error as Error).message}`,
+        };
+      }
       descriptors.set(id, {
         id,
         namespace,
         path: bookPath,
-        bookJson: asRecord(parsed),
+        bookJson,
         hasExplicitBookJson: true,
         bookJsonPath: path,
+        bookJsonProblem,
       });
     }
   }
 
   const implicitPattern =
-    /^assets\/([^/]+)\/patchouli_books\/(.+?)\/[a-z0-9_]+(?:\/[a-z0-9_]+)?\/(?:entries|templates|categories)\//i;
+    /^assets\/([^/]+)\/patchouli_books\/(.+)\/[a-z0-9_]+\/(?:entries|templates|categories)\//i;
   for (const path of store.paths()) {
     const match = implicitPattern.exec(path);
     if (!match) continue;
@@ -207,24 +223,28 @@ function discoverLangLocales(store: AssetStore, basePriority: number | undefined
 
 function loadLanguage(store: AssetStore, locale: string): Record<string, string> {
   const lang: Record<string, string> = {};
-  const loadFile = (localeName: string): void => {
-    for (const path of store.paths()) {
-      const match = /^assets\/[^/]+\/lang\/([^/]+)\.json$/.exec(path);
-      if (!match || match[1] !== localeName) continue;
-      try {
-        const parsed = store.json<unknown>(path);
-        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-          for (const [key, value] of Object.entries(parsed)) {
-            if (typeof value === "string") lang[key] = value;
+  const loadLocale = (localeName: string): void => {
+    for (const layer of store.layers) {
+      const layerEntries = [...layer.files.entries()].sort(([a], [b]) => a.localeCompare(b));
+      for (const [rawPath, file] of layerEntries) {
+        const path = normalizeAssetPath(rawPath);
+        const match = /^assets\/[^/]+\/lang\/([^/]+)\.json$/.exec(path);
+        if (!match || match[1] !== localeName) continue;
+        try {
+          const parsed = JSON.parse(textDecoder.decode(file.bytes)) as unknown;
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            for (const [key, value] of Object.entries(parsed)) {
+              if (typeof value === "string") lang[key] = value;
+            }
           }
+        } catch {
+          // A malformed language file should not abort the whole inspection.
         }
-      } catch {
-        // A malformed language file should not abort the whole inspection.
       }
     }
   };
-  loadFile("en_us");
-  if (locale !== "en_us") loadFile(locale);
+  loadLocale("en_us");
+  if (locale !== "en_us") loadLocale(locale);
   return lang;
 }
 
@@ -257,7 +277,14 @@ export function resolveMessageValue(
       ? object.with.map((value) => resolveMessageValue(value, lang, i18n, missing))
       : [];
     let argumentIndex = 0;
-    result = result.replace(/%(?:\d+\$)?s/g, () => args[argumentIndex++] ?? "%s");
+    result = result.replace(/%%|%(?:(\d+)\$)?s/g, (match, pos: string | undefined) => {
+      if (match === "%%") return "%";
+      if (pos !== undefined) {
+        const idx = Number(pos) - 1;
+        return args[idx] ?? match;
+      }
+      return args[argumentIndex++] ?? "%s";
+    });
     return result;
   }
   if (typeof object.text === "string") {
@@ -338,14 +365,14 @@ export function loadBooks(store: AssetStore, options: ScanOptions): LoadedBook[]
 
     for (const locale of locales) {
       const lang = loadLanguage(store, locale);
-      const missingKeys = new Set<string>();
-      config.name = resolveMessageValue(config.nameKey, lang, config.i18n, (key) => missingKeys.add(key));
+      config.name = resolveMessageValue(config.nameKey, lang, config.i18n, () => undefined);
 
       const enIds = entryIdsForLocale(store, prefix, ["en_us"]);
       const localeIds = entryIdsForLocale(store, prefix, [locale]);
       const entryIds = enIds.length > 0 ? enIds : localeIds;
       const entries: LoadedEntry[] = [];
       const problems: LoadProblem[] = [];
+      if (descriptor.bookJsonProblem) problems.push(descriptor.bookJsonProblem);
 
       for (const id of entryIds) {
         const chosen = chooseLocalizedFile(store, prefix, "entries", id, locale);

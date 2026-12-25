@@ -19,8 +19,9 @@ export function measureText(text: string, bold = false): number {
   for (const char of text) {
     const codepoint = char.codePointAt(0);
     if (codepoint === undefined) continue;
-    width += codepointWidth(codepoint);
-    if (bold && codepointWidth(codepoint) > 0) width += 1;
+    const advance = codepointWidth(codepoint);
+    width += advance;
+    if (bold && advance > 0) width += 1;
   }
   return width;
 }

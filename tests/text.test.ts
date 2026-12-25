@@ -120,3 +120,41 @@ test("explicit paragraph breaks advance the layout by the requested line count",
   assert.equal(first.y, 10);
   assert.equal(second.y, 10 + 18);
 });
+
+test("link and command tags apply linkColor and restore the previous style on close", () => {
+  const spans = parseBookText(
+    "$(#ff0000)red $(l:demo:entry)link$(/l) still red $(c:/help)cmd$(/c) end$()",
+    "#000000",
+    {},
+    "#1122aa",
+  );
+  assert.equal(spans.map((span) => span.text).join(""), "red link still red cmd end");
+  assert.equal(spans[0]!.style.color, "#ff0000");
+  assert.equal(spans[1]!.style.color, "#1122aa");
+  assert.equal(spans[2]!.style.color, "#ff0000");
+  assert.equal(spans[3]!.style.color, "#1122aa");
+  assert.equal(spans[4]!.style.color, "#ff0000");
+});
+
+test("list item spacing does not double-count indent in bullet width or overlap item text", () => {
+  const layout = layoutBookText("$(li)First item", {
+    ...baseOptions,
+    x: 0,
+    y: 10,
+    mode: "OVERFLOW",
+  });
+  const bullet = layout.words.find((word) => word.text === "•")!;
+  const body = layout.words.find((word) => word.text === "First item")!;
+  assert.equal(bullet.x, 4);
+  assert.equal(bullet.width, measureText("•"));
+  assert.ok(body.x >= bullet.x + bullet.width + 4 - 1e-6);
+});
+
+test("empty macro keys are ignored safely", () => {
+  const layout = layoutBookText("Hello world", {
+    ...baseOptions,
+    macros: { "": "BROKEN" },
+    mode: "OVERFLOW",
+  });
+  assert.equal(layout.plain, "Hello world");
+});

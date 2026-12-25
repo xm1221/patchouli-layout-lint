@@ -32,6 +32,7 @@ inspect 选项:
   --overflow-mode <模式>      强制 RESIZE / TRUNCATE / OVERFLOW（默认跟随书配置）
   --strict-translations       缺失翻译计为 error 而不是 warning
   --no-info                   不输出 info 级提示
+  --quiet                     写入 --out 文件时静默 stderr 摘要
   --embed-textures            在 JSON 中内嵌 data URL 贴图（默认关闭以缩小报告）
   --fail-on <error|warning|never>
                               达到该严重级别时以退出码 1 结束（默认 error）
@@ -126,13 +127,20 @@ function flagValue(args: ParsedArgs, name: string): string | undefined {
   return values && values.length > 0 ? values[values.length - 1] : undefined;
 }
 
-function numberFlag(args: ParsedArgs, name: string, fallback: number, min: number, max?: number): number {
+function numberFlag(
+  args: ParsedArgs,
+  name: string,
+  fallback: number,
+  min: number,
+  max?: number,
+  integer = false,
+): number {
   const raw = flagValue(args, name);
   if (raw === undefined) return fallback;
   const value = Number(raw);
-  if (!Number.isFinite(value) || value < min || (max !== undefined && value > max)) {
+  if (!Number.isFinite(value) || (integer && !Number.isInteger(value)) || value < min || (max !== undefined && value > max)) {
     const range = max === undefined ? `>= ${min}` : `在 ${min} 到 ${max} 之间`;
-    throw new CliError(`--${name} 必须是${range}的数字，收到：${raw}`);
+    throw new CliError(`--${name} 必须是${range}的${integer ? "整数" : "数字"}，收到：${raw}`);
   }
   return value;
 }
@@ -333,7 +341,7 @@ async function findWebRoot(explicit: string | undefined): Promise<string> {
 async function runServe(args: ParsedArgs): Promise<number> {
   const webRoot = await findWebRoot(flagValue(args, "dir"));
   const host = flagValue(args, "host") ?? "127.0.0.1";
-  const port = numberFlag(args, "port", 4173, 0, 65535);
+  const port = numberFlag(args, "port", 4173, 0, 65535, true);
   const server = createServer(async (request, response) => {
     try {
       const url = new URL(request.url ?? "/", "http://localhost");
@@ -373,7 +381,7 @@ async function runServe(args: ParsedArgs): Promise<number> {
       const type = MIME_TYPES[path.extname(filePath).toLowerCase()] ?? "application/octet-stream";
       response.writeHead(200, {
         "Content-Type": type,
-        "Content-Length": info.size,
+        "Content-Length": data.byteLength,
         "Cache-Control": path.extname(filePath) === ".html" ? "no-cache" : "public, max-age=300",
         "X-Content-Type-Options": "nosniff",
       });
@@ -397,7 +405,8 @@ async function runServe(args: ParsedArgs): Promise<number> {
   });
   const address = server.address();
   const actualPort = typeof address === "object" && address ? address.port : port;
-  process.stdout.write(`Patchouli Layout Lint Web 已启动：http://${host}:${actualPort}/\n按 Ctrl+C 停止。\n`);
+  const displayHost = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+  process.stdout.write(`Patchouli Layout Lint Web 已启动：http://${displayHost}:${actualPort}/\n按 Ctrl+C 停止。\n`);
   await new Promise<void>((resolve) => {
     const stop = (): void => {
       server.close(() => resolve());
