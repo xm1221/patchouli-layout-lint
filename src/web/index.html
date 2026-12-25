@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="Patchouli Layout Lint：按 Patchouli 真实排版规则检查 Minecraft 手册中的文字重叠、字号过小与内容越界。"
+    />
+    <title>Patchouli Layout Lint · 手册排版体检</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23e7b45a'/%3E%3Cpath d='M14 18c8-3 14-3 18 1 4-4 10-4 18-1v28c-8-3-14-3-18 1-4-4-10-4-18-1z' fill='none' stroke='%23181b24' stroke-width='4' stroke-linejoin='round'/%3E%3Cpath d='M32 19v28' stroke='%23181b24' stroke-width='4'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body data-has-report="false">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 6.2C9.8 4.6 6.6 4.4 4 5.4v13c2.6-1 5.8-.8 8 .8 2.2-1.6 5.4-1.8 8-.8v-13c-2.6-1-5.8-.8-8 .8Z" />
+            <path d="M12 6.2v13" />
+          </svg>
+        </span>
+        <div class="brand-text">
+          <strong>Patchouli Layout Lint</strong>
+          <span>手册排版体检 · <code>v0.1.0</code></span>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <span class="topbar-note">本地运行，不上传任何文件</span>
+        <span id="status-pill" class="status-pill" data-state="idle">
+          <i></i><span id="status-text">等待导入</span>
+        </span>
+      </div>
+    </header>
+
+    <div class="app-shell">
+      <aside class="sidebar" aria-label="资源与检查">
+        <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+
+        <section class="panel">
+          <div class="panel-head">
+            <span class="step">1</span>
+            <h2>资源栈</h2>
+            <span id="layer-count" class="pill">0 层</span>
+          </div>
+          <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="拖入文件夹、JAR 或 ZIP，或点击选择资源文件夹">
+            <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5" />
+              <path d="M4 15v3.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15" />
+            </svg>
+            <strong>拖入文件夹、JAR 或 ZIP</strong>
+            <span>或点击选择资源文件夹</span>
+          </div>
+          <div class="upload-actions">
+            <button type="button" class="btn small" data-action="pick-folder">文件夹</button>
+            <button type="button" class="btn small" data-action="pick-archives">JAR / ZIP</button>
+            <button type="button" class="btn small" data-action="pick-files">资源文件</button>
+          </div>
+          <input id="input-folder" type="file" webkitdirectory multiple hidden />
+          <input id="input-archives" type="file" accept=".jar,.zip" multiple hidden />
+          <input id="input-files" type="file" multiple hidden />
+
+          <div id="layer-list" class="layer-list" aria-live="polite"></div>
+          <div id="layer-empty" class="mini-empty">
+            还没有资源。先添加依赖模组 jar，再加入你的资源目录；后加入的层优先级更高。
+          </div>
+          <button type="button" class="link-btn" data-action="clear-layers" id="btn-clear" hidden>清空资源栈</button>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <span class="step">2</span>
+            <h2>检查设置</h2>
+          </div>
+          <div class="field-grid">
+            <label class="field field-full">
+              <span>语言 <small>留空自动发现（含 lang 文件），逗号分隔</small></span>
+              <input id="opt-locales" type="text" placeholder="例如 en_us,zh_cn" spellcheck="false" autocomplete="off" />
+            </label>
+            <label class="field field-full">
+              <span>溢出策略 <small>默认跟随 book.json</small></span>
+              <select id="opt-overflow">
+                <option value="">跟随书配置</option>
+                <option value="RESIZE">RESIZE · 自动缩字</option>
+                <option value="TRUNCATE">TRUNCATE · 截断末尾</option>
+                <option value="OVERFLOW">OVERFLOW · 放任溢出</option>
+              </select>
+            </label>
+          </div>
+          <div class="range-field">
+            <div class="range-head">
+              <label for="opt-minscale">最小字号比例</label>
+              <output id="opt-minscale-out" for="opt-minscale">85%</output>
+            </div>
+            <input id="opt-minscale" type="range" min="50" max="100" step="1" value="85" />
+            <p class="hint">低于此缩放比例时报告「字号过小」。默认 85% 时 8px 字高约 6.8px。</p>
+          </div>
+          <details class="advanced">
+            <summary>容差与更多开关</summary>
+            <div class="advanced-body">
+              <div class="field-grid">
+                <label class="field">
+                  <span>重叠容差 px</span>
+                  <input id="opt-overlap-tol" type="number" min="0" max="64" step="0.05" value="0.75" />
+                </label>
+                <label class="field">
+                  <span>越界容差 px</span>
+                  <input id="opt-overflow-tol" type="number" min="0" max="64" step="0.05" value="0.75" />
+                </label>
+              </div>
+              <label class="check"><input id="opt-strict" type="checkbox" /><span><b>严格翻译</b><small>把缺失的翻译键从 warning 提升为 error</small></span></label>
+              <label class="check"><input id="opt-info" type="checkbox" checked /><span><b>包含提示</b><small>输出 info 级提示（如书页级结构问题）</small></span></label>
+            </div>
+          </details>
+          <button type="button" class="btn primary wide" data-action="scan" id="btn-scan" disabled>
+            <span class="btn-label">开始检查</span>
+          </button>
+          <p class="hint" id="scan-note">资源只在本机浏览器内解析，不会上传到任何服务器。</p>
+        </section>
+
+        <section class="panel issues-panel" id="issues-panel" aria-label="问题列表">
+          <div class="panel-head">
+            <span class="step accent">!</span>
+            <h2>问题</h2>
+            <span id="issue-count" class="pill">0</span>
+          </div>
+          <div class="search-box">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4.5 4.5" /></svg>
+            <input id="issue-search" type="search" placeholder="搜索条目、页面或问题…" autocomplete="off" spellcheck="false" aria-label="搜索问题" />
+          </div>
+          <div id="filter-chips" class="filter-chips" role="group" aria-label="按类别筛选"></div>
+          <label class="check compact"><input id="opt-only-page" type="checkbox" /><span>只看当前页</span></label>
+          <div id="issue-list" class="issue-list"></div>
+        </section>
+      </aside>
+
+      <main class="main-area">
+        <section class="landing" id="landing">
+          <div class="hero">
+            <span class="eyebrow">PATCHOULI · HEX CASTING · LAYOUT INSPECTOR</span>
+            <h1>在游戏外，<br />先翻开每一页。</h1>
+            <p class="lede">
+              按 Patchouli 的真实排版规则，检查手册里的<strong>文字重叠</strong>、<strong>字号过小</strong>与<strong>内容越界</strong>。
+              在左侧加入依赖 jar 与资源目录，无需启动 Minecraft，就能逐页查看每一段文字实际落在哪里。
+            </p>
+            <div class="hero-badges">
+              <span>116 × 156 页面坐标</span>
+              <span>Minecraft 位图字体宽度</span>
+              <span>RESIZE / TRUNCATE / OVERFLOW</span>
+              <span>Hex Casting 模板运行时</span>
+            </div>
+          </div>
+
+          <div class="landing-grid">
+            <article class="glass-card">
+              <div class="card-number">01 / 导入</div>
+              <h2>把资源叠成覆盖栈</h2>
+              <p>与游戏内资源包一致：后加入的层覆盖同名文件。依赖 jar 在下，你的资源目录在上。</p>
+              <ol class="how-list">
+                <li><b><i>1</i>依赖模组 jar</b><span>Hex Casting、Patchouli 等，提供 book.json、模板与基础条目</span></li>
+                <li><b><i>2</i>你的资源目录</b><span><code>common/src/main/resources</code> 或导出后的资源根目录</span></li>
+              </ol>
+            </article>
+            <article class="glass-card">
+              <div class="card-number">02 / 检查</div>
+              <h2>三类硬性问题</h2>
+              <ul class="check-list">
+                <li><span class="check-dot red"></span><div><b>文字重叠</b><small>逐词矩形相交，避免整段包围盒带来的误报</small></div></li>
+                <li><span class="check-dot amber"></span><div><b>字号过小</b><small>RESIZE 把 8px 字高压到阈值以下时报告</small></div></li>
+                <li><span class="check-dot violet"></span><div><b>内容越界</b><small>文字、标题、图片或组件超出 116px 书页</small></div></li>
+              </ul>
+            </article>
+            <article class="glass-card demo-card">
+              <div class="card-number">03 / 定位</div>
+              <h2>逐页对照，而不是只看日志</h2>
+              <div class="demo-pages" aria-hidden="true">
+                <div class="demo-page">
+                  <i style="width: 62%"></i><i style="width: 88%"></i><i style="width: 74%"></i><i class="warn" style="width: 96%"></i><i style="width: 58%"></i>
+                  <span class="demo-tag bad">82%</span>
+                </div>
+                <span class="demo-arrow">→</span>
+                <div class="demo-page ok">
+                  <i style="width: 60%"></i><i style="width: 84%"></i><i style="width: 70%"></i><i style="width: 90%"></i><i style="width: 46%"></i>
+                  <span class="demo-tag good">PASS</span>
+                </div>
+              </div>
+              <p>点击问题即可跳到对应页面；检查器给出缩放比例、占用高度、截断行数与修改建议。</p>
+            </article>
+          </div>
+          <footer class="landing-foot">纯本地运行 · 文件不会离开浏览器 · MIT License</footer>
+        </section>
+
+        <section class="workbench" id="workbench" hidden>
+          <div id="stale-banner" class="banner" hidden>
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8v5m0 3.5v.01" /><path d="M10.3 3.9 2.7 17.2A2 2 0 0 0 4.4 20h15.2a2 2 0 0 0 1.7-2.8L13.7 3.9a2 2 0 0 0-3.4 0Z" /></svg>
+            <span>资源栈或设置已变化，当前预览可能已过期。点击左侧「开始检查」更新结果。</span>
+          </div>
+
+          <div id="summary-strip" class="summary-strip" aria-label="检查摘要"></div>
+
+          <div class="stage-card">
+            <div class="stage-toolbar">
+              <div class="toolbar-row">
+                <label class="select-label"><span>手册</span><select id="book-select" aria-label="选择手册与语言"></select></label>
+                <label class="select-label"><span>条目</span><select id="entry-select" aria-label="选择条目"></select></label>
+                <div class="spacer"></div>
+                <div class="pager" role="group" aria-label="翻页">
+                  <button type="button" class="icon-btn" data-action="prev-page" id="btn-prev" aria-label="上一页">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m14.5 6-6 6 6 6" /></svg>
+                  </button>
+                  <span id="pager-label" class="pager-label">– / –</span>
+                  <button type="button" class="icon-btn" data-action="next-page" id="btn-next" aria-label="下一页">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9.5 6 6 6-6 6" /></svg>
+                  </button>
+                </div>
+              </div>
+              <div class="toolbar-row secondary">
+                <div class="crumbs">
+                  <span id="entry-category" class="chip"></span>
+                  <strong id="entry-title"></strong>
+                  <span class="crumb-sep">·</span>
+                  <span id="page-desc" class="muted"></span>
+                </div>
+                <div class="toolbar-tools">
+                  <label class="toggle"><input id="chk-boxes" type="checkbox" checked /><span>检查框</span></label>
+                  <div class="zoom" role="group" aria-label="预览缩放">
+                    <button type="button" class="icon-btn tiny" data-action="zoom-out" aria-label="缩小">−</button>
+                    <input id="zoom-range" type="range" min="1.5" max="4" step="0.1" value="2.6" aria-label="预览缩放比例" />
+                    <button type="button" class="icon-btn tiny" data-action="zoom-in" aria-label="放大">+</button>
+                    <span id="zoom-label" class="zoom-label">260%</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="stage-body">
+              <div class="preview-area">
+                <div id="sheet-viewport" class="sheet-viewport">
+                  <div id="sheet" class="sheet"></div>
+                </div>
+                <div class="preview-legend" aria-label="图例">
+                  <span><i class="legend-swatch red"></i>重叠 / 越界</span>
+                  <span><i class="legend-swatch amber"></i>字号过小</span>
+                  <span><i class="legend-swatch blue"></i>选中元素</span>
+                  <span><i class="legend-swatch dash"></i>示意占位（不校验内部像素）</span>
+                </div>
+              </div>
+              <aside id="inspector" class="inspector" aria-label="检查器"></aside>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

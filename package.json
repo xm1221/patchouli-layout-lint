@@ -1,0 +1,39 @@
+{
+  "name": "patchouli-layout-lint",
+  "version": "0.1.0",
+  "description": "Standalone layout inspector and web workbench for Patchouli and Hex Casting guidebooks.",
+  "type": "module",
+  "bin": {
+    "patchouli-lint": "dist/cli.js",
+    "hexbook-lint": "dist/cli.js"
+  },
+  "files": [
+    "dist/cli.js",
+    "dist/web",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "npm run build:cli && npm run build:web",
+    "build:cli": "node scripts/build-cli.mjs",
+    "build:web": "vite build",
+    "dev:web": "vite",
+    "dev:cli": "tsx src/cli/index.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts",
+    "check": "npm run typecheck && npm test && npm run build"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "fflate": "^0.8.2"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "esbuild": "^0.25.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.8.0",
+    "vite": "^7.0.0"
+  }
+}
