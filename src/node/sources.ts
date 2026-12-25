@@ -32,6 +32,7 @@ async function walkDirectory(
   } catch {
     return;
   }
+  entries.sort((a, b) => a.name.localeCompare(b.name));
   for (const entry of entries) {
     const absolute = path.join(current, entry.name);
     if (entry.isDirectory()) {
@@ -51,7 +52,7 @@ async function walkDirectory(
 function loadJar(jarPath: string, priority: number): SourceLayer {
   return {
     name: path.basename(jarPath),
-    kind: "jar",
+    kind: jarPath.toLowerCase().endsWith(".zip") ? "zip" : "jar",
     priority,
     files: new Map(),
     metadata: { sourcePath: jarPath },
@@ -72,18 +73,19 @@ async function readJar(jarPath: string, priority: number): Promise<SourceLayer> 
   } catch (error) {
     throw new Error(`无法解压 ${jarPath}：${(error as Error).message}`);
   }
+  const chosenLength = new Map<string, number>();
   for (const [rawName, bytes] of Object.entries(unpacked)) {
     const canonical = canonicalizeAssetPath(rawName);
     if (!canonical) continue;
-    const existing = layer.files.get(canonical);
-    if (!existing || rawName.length < existing.path.length) {
-      layer.files.set(canonical, {
-        path: canonical,
-        bytes: new Uint8Array(bytes),
-        layer: layer.name,
-        priority,
-      });
-    }
+    const previousLength = chosenLength.get(canonical);
+    if (previousLength !== undefined && previousLength <= rawName.length) continue;
+    chosenLength.set(canonical, rawName.length);
+    layer.files.set(canonical, {
+      path: canonical,
+      bytes: new Uint8Array(bytes),
+      layer: layer.name,
+      priority,
+    });
   }
   return layer;
 }
